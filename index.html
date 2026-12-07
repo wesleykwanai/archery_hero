@@ -5440,11 +5440,12 @@ function initScene() {
 
 function fitCamera() {
   if (!renderer) return;
-  // iOS Safari：工具列收起/展開會改 visualViewport，而 html{height:100%} 會停在舊高度
-  // → 以 visualViewport 為準，並用 inline !important 直接把畫布尺寸釘成 px
+  // iOS Safari：工具列收起／展開會改 visualViewport，而 html{height:100%} 會停在舊高度
+  // → 但 iPadOS Safari 的 visualViewport 有時比版面視窗（fixed 定位所用）小，只跟 vv 就會在底部留一條空白帶
+  // → 一律取兩者最大值，保證畫布至少覆蓋到 fixed 定位的底邊
   var vv = window.visualViewport;
-  var vw = Math.round((vv && vv.width) || window.innerWidth);
-  var vh = Math.round((vv && vv.height) || window.innerHeight);
+  var vw = Math.round(Math.max((vv && vv.width) || 0, window.innerWidth, document.documentElement.clientWidth || 0));
+  var vh = Math.round(Math.max((vv && vv.height) || 0, window.innerHeight, document.documentElement.clientHeight || 0));
   var a = vw / vh;
   camera.aspect = a;
   var fv = 2 * Math.atan(Math.tan(HFOV / 2) / a) * 180 / Math.PI;
@@ -5463,8 +5464,8 @@ var _cvW = 0, _cvH = 0;
 // 監看：工具列動畫／旋轉／分屏都會改可視高度，差 2px 以上就重新貼合
 setInterval(function () {
   var vv = window.visualViewport;
-  var w = Math.round((vv && vv.width) || window.innerWidth);
-  var h = Math.round((vv && vv.height) || window.innerHeight);
+  var w = Math.round(Math.max((vv && vv.width) || 0, window.innerWidth, document.documentElement.clientWidth || 0));
+  var h = Math.round(Math.max((vv && vv.height) || 0, window.innerHeight, document.documentElement.clientHeight || 0));
   if (!_cvW || Math.abs(w - _cvW) > 2 || Math.abs(h - _cvH) > 2) fitCamera();
 }, 500);
 /* ============================================================
@@ -5819,7 +5820,7 @@ function setupPowerMeter() {
     stopDraw();
     pmWrap.classList.remove("hot");
     if (pmHint) pmHint.textContent = "";
-    if (pmSpd) pmSpd.textContent = "力度要求每箭隨機";
+    if (pmSpd) pmSpd.textContent = "";
     fire(pmVal);
   }
   pmWrap.style.touchAction = "none";
