@@ -284,6 +284,12 @@ body[data-dev="touch"] #btnGyroC{right:10px!important;left:auto!important;top:au
   body[data-dev="phone"] #pmPad{pointer-events:auto!important;left:0!important;top:52px!important;
     height:42vh!important;width:44px!important}
   body[data-dev="phone"] #toast{top:52%!important;font-size:clamp(18px,4vw,28px)!important}
+  /* ---------- 遙控桿模式：左手透明搖桿（左半屏）、右手按住力度（右半屏） ---------- */
+  body.stick #pmWrap,body.stick #pmRead{pointer-events:none!important}
+  body.stick #pmPad{pointer-events:auto!important;left:auto!important;right:0!important;
+    top:0!important;width:46vw!important;height:100%!important}
+  body.stick #btnView{left:50%!important;right:auto!important;transform:translateX(-50%)!important;
+    bottom:88px!important;top:auto!important}
 </style>
 </head>
 <body><div id="boot0" style="position:fixed;inset:0;z-index:999;pointer-events:none;display:grid;place-items:center;background:radial-gradient(circle at 50% 42%,#fff8e6,#f4e5c4 58%,#e7d1a6);font:700 22px/1.6 system-ui,-apple-system,'PingFang HK','Microsoft JhengHei',sans-serif;color:#7a5a1e">射箭答題 · 正在載入…</div>
@@ -308,6 +314,7 @@ body[data-dev="touch"] #btnGyroC{right:10px!important;left:auto!important;top:au
 
 <div class="hud" id="score">得分<b id="scoreVal">0</b><span id="flowers"></span><span id="timer">⏱ 0:00</span></div>
 <button id="btnView" style="position:fixed;z-index:7;left:16px;top:66px;font:800 13px/1.2 'Noto Sans TC',system-ui,sans-serif;color:#3a2708;background:#f0c962;border:2px solid #b98c2e;border-radius:999px;padding:7px 13px;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.18)">🎥 第三身</button>
+<button id="btnStick" type="button" aria-pressed="false" style="position:fixed;z-index:7;left:50%;transform:translateX(-50%);bottom:44px;font:800 13px/1.2 'Noto Sans TC',system-ui,sans-serif;color:#3a2708;background:#fffaf0;border:2px solid #b98c2e;border-radius:999px;padding:7px 13px;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.18)">👆 拖曳模式</button>
 <button id="btnGyro" type="button" aria-pressed="false" style="display:none;position:fixed;z-index:7;left:16px;top:112px;font:800 13px/1.2 'Noto Sans TC',system-ui,sans-serif;color:#3a2708;background:#f0c962;border:2px solid #b98c2e;border-radius:999px;padding:7px 13px;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.18)">🎮 陀螺儀瞄準</button>
 <button id="btnGyroC" type="button" style="display:none;position:fixed;z-index:7;left:16px;top:158px;font:800 13px/1.2 'Noto Sans TC',system-ui,sans-serif;color:#3a2708;background:#fffaf0;border:2px solid #b98c2e;border-radius:999px;padding:7px 13px;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.18)">⟳ 置中</button>
 <button class="hud" id="sound" style="pointer-events:auto">🔇 靜音</button>
@@ -4853,6 +4860,25 @@ function setViewFp(on) {
 }
 document.getElementById('btnView').addEventListener('click', function () { setViewFp(!VIEW_FP); });
 
+/* ---- 遙控桿模式：雙手握 iPad，左手透明搖桿瞄準、右手按住計力度 ---- */
+var STICK = { on: false, id: null, ox: 0, oy: 0, yaw: 0, elev: 0, R: 88, ELEV: 0.025 };
+function effElev() { return LAUNCH_ELEV + (STICK.on ? STICK.elev : 0); }
+function updateAimHint() {
+  var h = document.getElementById("aimHint");
+  if (!h) return;
+  h.textContent = STICK.on ? "左手按住：◀▶ 瞄準・▲▼ 微調仰角｜右手按住：力度"
+    : (DEVMODE === "pc" ? "拖曳畫面 ◀ ▶ 瞄準目標" : "手指左右拖曳 ◀ ▶ 瞄準");
+}
+function setStick(on, remember) {
+  STICK.on = !!on; STICK.id = null; STICK.elev = 0;
+  document.body.classList.toggle("stick", STICK.on);
+  var b = document.getElementById("btnStick");
+  if (b) { b.textContent = STICK.on ? "🕹 搖桿模式" : "👆 拖曳模式"; b.setAttribute("aria-pressed", STICK.on ? "true" : "false"); }
+  updateAimHint();
+  if (remember !== false) { try { localStorage.setItem("aq.stick", STICK.on ? "1" : "0"); } catch (x) {} }
+}
+document.getElementById('btnStick').addEventListener('click', function () { setStick(!STICK.on); });
+
 function makeLabelSprite(text, opt) {
   opt = opt || {};
   var fs = opt.font || 72, padX = 26, padY = 14;
@@ -6043,12 +6069,20 @@ function setupPowerMeter() {
   // 平板模式：力度計右邊一整條看不見的「手指區」，不用瞄準那個窄計
   var pad = document.getElementById("pmPad");
   if (pad) {
+    var padPtr = null;
     pad.style.touchAction = "none";
     pad.addEventListener("pointerdown", function (e) {
-      e.preventDefault(); _lastPtr = Date.now(); pmDown();
+      e.preventDefault(); _lastPtr = Date.now(); padPtr = e.pointerId; pmDown();
     });
-    pad.addEventListener("pointerup", function () { _lastPtr = Date.now(); pmUp(); });
-    pad.addEventListener("pointercancel", function () { _lastPtr = Date.now(); pmUp(); });
+    // 手指滑出指區才放開都收得到；左拇指的 pointerup 唔會誤觸（要 id 對上）
+    window.addEventListener("pointerup", function (e) {
+      if (padPtr !== null && e.pointerId === padPtr) { padPtr = null; pmUp(); }
+    }, true);
+    window.addEventListener("pointercancel", function (e) {
+      if (padPtr !== null && e.pointerId === padPtr) { padPtr = null; pmUp(); }
+    }, true);
+    pad.addEventListener("pointerup", function () { _lastPtr = Date.now(); padPtr = null; pmUp(); });
+    pad.addEventListener("pointercancel", function () { _lastPtr = Date.now(); padPtr = null; pmUp(); });
     addTouchCompat(pad, pmDown, null, pmUp);
   }
 
@@ -6095,7 +6129,7 @@ function setDev(d, remember) {
   for (var i = 0; i < bs.length; i++)
     bs[i].setAttribute("aria-pressed", bs[i].getAttribute("data-d") === DEVMODE ? "true" : "false");
   var h = document.getElementById("aimHint");
-  if (h) h.textContent = DEVMODE === "pc" ? "拖曳畫面 ◀ ▶ 瞄準目標" : "手指左右拖曳 ◀ ▶ 瞄準";
+  updateAimHint();
   gyroUpdateButton();
   if (typeof fitCamera === "function") fitCamera();   // 版面變了要重算視窗比例
 }
@@ -6344,17 +6378,46 @@ var dragX = 0, dragYaw = 0, dragging = false, dragT0 = 0;
 function setupAimDrag() {
   var cv = renderer.domElement;
   cv.style.touchAction = "none";
+  function stickDown(e) {
+    STICK.id = e.pointerId; STICK.ox = e.clientX; STICK.oy = e.clientY;
+    STICK.yaw = AIM.yaw; STICK.elev = 0;
+  }
+  function stickMove(e) {
+    var dx = e.clientX - STICK.ox, dy = e.clientY - STICK.oy, R = STICK.R;
+    var d = Math.sqrt(dx * dx + dy * dy) || 1;
+    if (d > R) { dx = dx * R / d; dy = dy * R / d; }        // 推過外圈就壓在邊緣
+    var span = Math.max(AIM.base - AIM.min, AIM.max - AIM.base, 0.12);
+    AIM.yaw = Math.max(AIM.min, Math.min(AIM.max, STICK.yaw + (dx / R) * span));
+    STICK.elev = -(dy / R) * STICK.ELEV;                    // 拇指向上 = 仰角加大
+  }
+  function stickUp() { STICK.id = null; STICK.elev = 0; }    // 仰角放手回中；左右瞄準留低
   cv.addEventListener("pointerdown", function (e) {
-    _lastPtr = Date.now(); aimDown(e.clientX);
+    _lastPtr = Date.now();
+    if (STICK.on) { if (canShoot()) stickDown(e); } else aimDown(e.clientX);
     try { cv.setPointerCapture(e.pointerId); } catch (x) {}
   });
-  cv.addEventListener("pointermove", function (e) { _lastPtr = Date.now(); aimMove(e.clientX); });
-  cv.addEventListener("pointerup", function () { _lastPtr = Date.now(); aimUp(); });
-  cv.addEventListener("pointercancel", function () { _lastPtr = Date.now(); aimUp(); });
+  cv.addEventListener("pointermove", function (e) {
+    _lastPtr = Date.now();
+    if (STICK.id !== null && e.pointerId === STICK.id) stickMove(e);
+    else aimMove(e.clientX);
+  });
+  cv.addEventListener("pointerup", function (e) {
+    _lastPtr = Date.now();
+    if (e.pointerId === STICK.id) stickUp();
+    aimUp();
+  });
+  cv.addEventListener("pointercancel", function (e) {
+    _lastPtr = Date.now();
+    if (e.pointerId === STICK.id) stickUp();
+    aimUp();
+  });
   addTouchCompat(cv, aimDown, aimMove, aimUp);
+  var _st = "0"; try { _st = localStorage.getItem("aq.stick") || "0"; } catch (x) {}
+  setStick(_st === "1", false);
 }
 function aimDown(x) {
   if (!canShoot()) return;
+  if (STICK.on) return;                             // 搖桿模式：左半屏交給虛擬搖桿
   dragging = true; dragX = x; dragYaw = AIM.yaw; dragT0 = Date.now();
   el.cross.style.display = "none";
 }
@@ -6380,8 +6443,8 @@ function fire(power) {
   // 拋射：水平方向直接用準星角度（不等弓追上）——玩家瞄哪、箭就射哪
   var dir = new THREE.Vector3(-Math.sin(AIM.yaw), 0, -Math.cos(AIM.yaw));
   if (dir.lengthSq() < 1e-6) dir.set(0, 0, -1);
-  dir.normalize().multiplyScalar(Math.cos(LAUNCH_ELEV));
-  dir.y = Math.sin(LAUNCH_ELEV);
+  dir.normalize().multiplyScalar(Math.cos(effElev()));
+  dir.y = Math.sin(effElev());
 
   var mesh = BOW.arrow.clone(true);
   scene.add(mesh);
@@ -6600,7 +6663,7 @@ function updateTraj() {
   if (dir.lengthSq() < 1e-6) dir.set(0, 0, -1);
   dir.normalize();
   var sp = powerSpeed(pmVal);
-  var vh = sp * Math.cos(LAUNCH_ELEV), vy = sp * Math.sin(LAUNCH_ELEV);
+  var _el = effElev(), vh = sp * Math.cos(_el), vy = sp * Math.sin(_el);
   // 瞄哪個靶就畫到那個靶的深度，弧線尾端一定落在靶上
   var aimZ = TARGET_Z, bestD = 1e9;
   for (var i = 0; i < targets.length; i++) {
