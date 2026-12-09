@@ -6639,10 +6639,10 @@ function tick() {
     if (pmPct) pmPct.textContent = Math.round(pmVal * 100) + "%";
     if (pmSpd) pmSpd.textContent = powerSpeed(pmVal).toFixed(1) + " m/s";
     if (MODE !== "draw") MODE = "draw";
-    // 心跳：力度越大越急越響（音量上限 0.08，不會蓋過拉弓聲）
-    if (pmVal > 0.06 && tt > hbNext) {
-      heartBeat(0.10 + 0.07 * pmVal);
-      hbNext = tt + (1.15 - 0.55 * pmVal);
+    // 心跳：力度越大越急越響（越拉越緊張）
+    if (pmVal > 0.03 && tt > hbNext) {
+      heartBeat(0.18 + 0.14 * pmVal);
+      hbNext = tt + (0.82 - 0.42 * pmVal);
     }
   } else if (pmFill && MODE !== "draw") {
     pmFill.style.height = "0%";
