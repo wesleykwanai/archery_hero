@@ -4610,6 +4610,83 @@ function stopDraw() {
   drawSnd = null;
 }
 
+/* ---- 背景：球場人群底噪 + 不定時歡呼起伏（純合成，無外部音檔）---- */
+var crowd = null, crowdSwellT = 0;
+function startCrowd() {
+  if (!soundOn || crowd) return;
+  try {
+    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === "suspended") actx.resume();
+    var len = Math.floor(actx.sampleRate * 2.6);
+    var buf = actx.createBuffer(1, len, actx.sampleRate);
+    var ch = buf.getChannelData(0), last = 0;
+    for (var i = 0; i < len; i++) {                    // 棕色噪：低頻為主，似遠處人聲嗡鳴
+      var w = Math.random() * 2 - 1;
+      last = last * 0.965 + w * 0.035;
+      ch[i] = last * 3.4 + w * 0.10;
+    }
+    var src = actx.createBufferSource(); src.buffer = buf; src.loop = true;
+    var lp = actx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 820;
+    var hp = actx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 170;
+    var g = actx.createGain(); g.gain.value = 0.0001;
+    var t0 = actx.currentTime;
+    g.gain.exponentialRampToValueAtTime(0.075, t0 + 1.4);   // 淡入
+    src.connect(lp); lp.connect(hp); hp.connect(g); g.connect(actx.destination);
+    src.start(t0);
+    crowd = { src: src, g: g };
+    crowdSwellT = 0;
+  } catch (e) { crowd = null; }
+}
+function stopCrowd() {
+  if (!crowd || !actx) { crowd = null; return; }
+  try {
+    var t0 = actx.currentTime, n = crowd;
+    n.g.gain.cancelScheduledValues(t0);
+    n.g.gain.setValueAtTime(Math.max(0.0001, n.g.gain.value), t0);
+    n.g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.45);
+    n.src.stop(t0 + 0.55);
+  } catch (e) { }
+  crowd = null;
+}
+function cheerSwell() {                                  // 一波人聲起伏
+  if (!soundOn || !crowd || !actx) return;
+  try {
+    var dur = 1.7, len = Math.floor(actx.sampleRate * dur);
+    var buf = actx.createBuffer(1, len, actx.sampleRate);
+    var ch = buf.getChannelData(0);
+    for (var i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+    var src = actx.createBufferSource(); src.buffer = buf;
+    var bp = actx.createBiquadFilter(); bp.type = "bandpass";
+    bp.frequency.value = 950 + Math.random() * 800; bp.Q.value = 1.2;
+    var g = actx.createGain(), t0 = actx.currentTime;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.05, t0 + 0.38);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    src.connect(bp); bp.connect(g); g.connect(actx.destination);
+    src.start(t0); src.stop(t0 + dur);
+  } catch (e) { }
+}
+
+/* ---- 拉弓心跳：兩下「咚·咚」，隨力度變急變響，但刻意壓低音量 ---- */
+var hbNext = 0;
+function heartBeat(vol) {
+  if (!soundOn || !actx) return;
+  try {
+    var t0 = actx.currentTime;
+    [[0, 66, 1.0], [0.17, 52, 0.7]].forEach(function (b) {
+      var o = actx.createOscillator(), g = actx.createGain();
+      o.type = "sine";
+      o.frequency.setValueAtTime(b[1], t0 + b[0]);
+      o.frequency.exponentialRampToValueAtTime(b[1] * 0.7, t0 + b[0] + 0.17);
+      g.gain.setValueAtTime(0.0001, t0 + b[0]);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol * b[2]), t0 + b[0] + 0.025);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + b[0] + 0.24);
+      o.connect(g); g.connect(actx.destination);
+      o.start(t0 + b[0]); o.stop(t0 + b[0] + 0.28);
+    });
+  } catch (e) { }
+}
+
 /* ============================================================
    3. 3D 場景
    ============================================================ */
@@ -5810,6 +5887,7 @@ function setupPowerMeter() {
     if (!canShoot()) return;
     rollPowerWindow();          // 每次射箭重新擲「完美力度」位置
     pmHold = true; pmT = 0; pmVal = 0;
+    hbNext = 0;                 // 心跳：一拉起就第一下
     pmWrap.classList.add("hot");
     if (pmHint) pmHint.textContent = "放開射箭";
     startDraw();                          // 持續拉弓聲（放弦時停）
@@ -6444,6 +6522,11 @@ function tick() {
     if (pmPct) pmPct.textContent = Math.round(pmVal * 100) + "%";
     if (pmSpd) pmSpd.textContent = powerSpeed(pmVal).toFixed(1) + " m/s";
     if (MODE !== "draw") MODE = "draw";
+    // 心跳：力度越大越急越響（音量上限 0.08，不會蓋過拉弓聲）
+    if (pmVal > 0.06 && tt > hbNext) {
+      heartBeat(0.05 + 0.03 * pmVal);
+      hbNext = tt + (1.15 - 0.55 * pmVal);
+    }
   } else if (pmFill && MODE !== "draw") {
     pmFill.style.height = "0%";
     if (pmPct) pmPct.textContent = "0%";
@@ -6456,6 +6539,8 @@ function tick() {
   if (!canAim && !flight && MODE === "ready") MODE = "idle";
 
   updateTraj();
+  // 背景人群歡呼：每 4–9 秒一波，只在音效開啟時
+  if (crowd && tt > crowdSwellT) { cheerSwell(); crowdSwellT = tt + 4 + Math.random() * 5; }
   var wantPull;
   if (MODE === "draw") wantPull = 0.10 + 0.88 * pmVal;
   else if (MODE === "shoot") wantPull = 0;
@@ -6811,6 +6896,7 @@ document.getElementById("btnHome").addEventListener("click", function () {
 document.getElementById("sound").addEventListener("click", function () {
   soundOn = !soundOn;
   this.textContent = soundOn ? "🔊 音效" : "🔇 靜音";
+  if (soundOn) startCrowd(); else stopCrowd();
 });
 
 // 拖放 CSV
