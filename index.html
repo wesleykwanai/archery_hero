@@ -4673,7 +4673,7 @@ function startCrowd() {
     lfo.connect(lg); lg.connect(cg.gain); lfo.start(t0);
     csrc.connect(cb); cb.connect(cg); cg.connect(master); csrc.start(t0);
     nodes.push(csrc, lfo);
-    crowd = { master: master, base: 0.075, nodes: nodes };
+    crowd = { master: master, base: 0.075, t0: t0, nodes: nodes };
     crowdSwellT = 0; crowdClapT = 0;
   } catch (e) { crowd = null; }
 }
@@ -4739,8 +4739,20 @@ function clapBurst(n, t0, span) {                        // 一堆獨立拍手�
 
 /* ---- 拉弓心跳：低頻「扑·咚」，加諧波令小喇叭聽得到；呼吸聲另計 ---- */
 var hbNext = 0;
+function duckWind(depth, dur) {   // 心跳一拍，風聲自動讓位；心跳停，風聲自己回來
+  if (!crowd || !actx) return;
+  var g = crowd.master.gain, t = actx.currentTime;
+  if (t < crowd.t0 + 1.5) return;                     // 淡入未完成，不插手
+  try {
+    g.cancelScheduledValues(t);
+    g.setValueAtTime(Math.max(0.0001, g.value), t);
+    g.linearRampToValueAtTime(crowd.base * (1 - depth), t + 0.06);
+    g.linearRampToValueAtTime(crowd.base, t + 0.06 + dur);
+  } catch (e) { }
+}
 function heartBeat(vol) {
   if (!soundOn || !ensureCtx()) return;
+  duckWind(0.55, 0.30);
   try {
     var a = actx, t0 = a.currentTime;
     [[0, 110, 58, 1.0], [0.18, 100, 54, 0.55]].forEach(function (b) {
@@ -4751,7 +4763,7 @@ function heartBeat(vol) {
       o.frequency.exponentialRampToValueAtTime(b[2], t + 0.11);
       var g = a.createGain();
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.linearRampToValueAtTime(vol * b[3], t + 0.012);
+      g.gain.linearRampToValueAtTime(vol * b[3] * 0.85, t + 0.012);
       g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
       o.connect(g); g.connect(a.destination);
       o.start(t); o.stop(t + 0.28);
@@ -4761,7 +4773,7 @@ function heartBeat(vol) {
       o2.frequency.exponentialRampToValueAtTime(b[2] * 2, t + 0.11);
       var g2 = a.createGain();
       g2.gain.setValueAtTime(0.0001, t);
-      g2.gain.linearRampToValueAtTime(vol * b[3] * 0.40, t + 0.012);
+      g2.gain.linearRampToValueAtTime(vol * b[3] * 0.55, t + 0.012);
       g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
       o2.connect(g2); g2.connect(a.destination); o2.start(t); o2.stop(t + 0.22);
       // 瓣膜「扑」的肉感：低通噪音
@@ -4769,7 +4781,7 @@ function heartBeat(vol) {
       var lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 180; lp.Q.value = 0.8;
       var ng = a.createGain();
       ng.gain.setValueAtTime(0.0001, t);
-      ng.gain.linearRampToValueAtTime(vol * 0.8, t + 0.008);
+      ng.gain.linearRampToValueAtTime(vol * 0.65, t + 0.008);
       ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
       ns.connect(lp); lp.connect(ng); ng.connect(a.destination);
       ns.start(t); ns.stop(t + 0.14);
@@ -6641,7 +6653,7 @@ function tick() {
     if (MODE !== "draw") MODE = "draw";
     // 心跳：力度越大越急越響（越拉越緊張）
     if (pmVal > 0.03 && tt > hbNext) {
-      heartBeat(0.18 + 0.14 * pmVal);
+      heartBeat(0.42 + 0.28 * pmVal);
       hbNext = tt + (0.82 - 0.42 * pmVal);
     }
   } else if (pmFill && MODE !== "draw") {
