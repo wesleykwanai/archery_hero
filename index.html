@@ -4612,18 +4612,18 @@ function startDraw() {
     var ch = buf.getChannelData(0);
     for (var i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
     var src = actx.createBufferSource(); src.buffer = buf; src.loop = true;
-    var bp = actx.createBiquadFilter(); bp.type = "bandpass"; bp.Q.value = 7;
+    var bp = actx.createBiquadFilter(); bp.type = "bandpass"; bp.Q.value = 3;
     var g = actx.createGain(); g.gain.value = 0.0001;
     var o = actx.createOscillator(), og = actx.createGain();
-    o.type = "sawtooth"; og.gain.value = 0.0001;
+    o.type = "triangle"; og.gain.value = 0.0001;
     var t0 = actx.currentTime;
-    bp.frequency.setValueAtTime(480, t0);
-    bp.frequency.linearRampToValueAtTime(1400, t0 + 1.15);   // 弦越拉越緊，摩擦聲越高
-    g.gain.exponentialRampToValueAtTime(0.10, t0 + 0.16);
-    g.gain.linearRampToValueAtTime(0.20, t0 + 1.10);
+    bp.frequency.setValueAtTime(400, t0);
+    bp.frequency.linearRampToValueAtTime(1000, t0 + 1.15);   // 弦越拉越緊，摩擦聲越高
+    g.gain.exponentialRampToValueAtTime(0.05, t0 + 0.16);
+    g.gain.linearRampToValueAtTime(0.09, t0 + 1.10);
     o.frequency.setValueAtTime(58, t0);
     o.frequency.linearRampToValueAtTime(104, t0 + 1.10);    // 弓臂彎曲的低頻呻吟
-    og.gain.linearRampToValueAtTime(0.05, t0 + 0.90);
+    og.gain.linearRampToValueAtTime(0.030, t0 + 0.90);
     src.connect(bp); bp.connect(g); g.connect(actx.destination);
     o.connect(og); og.connect(actx.destination);
     src.start(t0); o.start(t0);
@@ -4647,7 +4647,7 @@ function stopDraw() {
 }
 
 /* ---- 背景：球場人群底噪 + 不定時歡呼起伏（純合成，無外部音檔）---- */
-var crowd = null, crowdSwellT = 0;
+var crowd = null, crowdSwellT = 0, crowdClapT = 0;
 function startCrowd() {
   if (!soundOn || crowd) return;
   if (!ensureCtx()) return;
@@ -4656,43 +4656,25 @@ function startCrowd() {
     var nodes = [];
     var master = a.createGain();
     master.gain.setValueAtTime(0.0001, t0);
-    master.gain.exponentialRampToValueAtTime(0.055, t0 + 1.6);   // 淡入
+    master.gain.exponentialRampToValueAtTime(0.075, t0 + 1.4);   // 淡入（舊版風聲音量）
     master.connect(a.destination);
-    // 母音共鳴腔（「啊」）：三段帶通疊出人聲的形狀，唔係單純噪音
-    var f1 = a.createBiquadFilter(); f1.type = "bandpass"; f1.frequency.value = 520; f1.Q.value = 5;
-    var f2 = a.createBiquadFilter(); f2.type = "bandpass"; f2.frequency.value = 1350; f2.Q.value = 7;
-    var f3 = a.createBiquadFilter(); f3.type = "bandpass"; f3.frequency.value = 2600; f3.Q.value = 9;
-    var fmix = a.createGain(); fmix.gain.value = 1; fmix.connect(master);
-    [[f1, 1.0], [f2, 0.55], [f3, 0.22]].forEach(function (p) {
-      var g = a.createGain(); g.gain.value = p[1];
-      p[0].connect(g); g.connect(fmix);
-    });
-    // 8 條「人聲」：各自音高、各自慢速起伏 → 似一堆人講嘢，唔似風
-    for (var i = 0; i < 8; i++) {
-      var o = a.createOscillator();
-      o.type = (i % 3 === 0) ? "square" : "sawtooth";
-      o.frequency.value = 140 + Math.random() * 150;
-      var vg = a.createGain(); vg.gain.value = 0.028 + Math.random() * 0.024;
-      var lfo = a.createOscillator(); lfo.frequency.value = 0.25 + Math.random() * 1.1;
-      var lg = a.createGain(); lg.gain.value = vg.gain.value * 0.7;
-      lfo.connect(lg); lg.connect(vg.gain);
-      o.connect(vg); vg.connect(f1); vg.connect(f2); vg.connect(f3);
-      o.start(t0); lfo.start(t0);
-      nodes.push(o, lfo);
-    }
-    // 齒音（講話的沙沙聲）— 高頻，正是舊版「只似風」所欠的
-    var ns = a.createBufferSource(); ns.buffer = noiseBuf(2.2); ns.loop = true;
-    var nbp = a.createBiquadFilter(); nbp.type = "bandpass"; nbp.frequency.value = 3000; nbp.Q.value = 0.7;
-    var ng = a.createGain(); ng.gain.value = 0.022;
-    ns.connect(nbp); nbp.connect(ng); ng.connect(master); ns.start(t0);
-    // 場館低頻嗡鳴
-    var rs = a.createBufferSource(); rs.buffer = noiseBuf(2.6); rs.loop = true;
-    var rlp = a.createBiquadFilter(); rlp.type = "lowpass"; rlp.frequency.value = 200;
-    var rg = a.createGain(); rg.gain.value = 0.04;
-    rs.connect(rlp); rlp.connect(rg); rg.connect(master); rs.start(t0);
-    nodes.push(ns, rs);
-    crowd = { master: master, base: 0.055, f1: f1, f2: f2, f3: f3, nodes: nodes };
-    crowdSwellT = 0;
+    // 1) 風聲（你指定要的舊版）：棕噪 → 高通 170Hz → 低通 820Hz，2.6 秒循環
+    var wsrc = a.createBufferSource(); wsrc.buffer = noiseBuf(2.6); wsrc.loop = true;
+    var hp = a.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 170;
+    var lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 820; lp.Q.value = 0.6;
+    wsrc.connect(hp); hp.connect(lp); lp.connect(master);
+    wsrc.start(t0); nodes.push(wsrc);
+    // 2) 持續歡呼底：噪音過 1.1kHz 帶通 + 0.37Hz 慢速起��� → 任何時候都聽得見「人群」
+    var csrc = a.createBufferSource(); csrc.buffer = noiseBuf(3.1); csrc.loop = true;
+    var cb = a.createBiquadFilter(); cb.type = "bandpass"; cb.frequency.value = 1150; cb.Q.value = 0.8;
+    var cg = a.createGain(); cg.gain.value = 0.030;
+    var lfo = a.createOscillator(); lfo.type = "sine"; lfo.frequency.value = 0.37;
+    var lg = a.createGain(); lg.gain.value = 0.010;
+    lfo.connect(lg); lg.connect(cg.gain); lfo.start(t0);
+    csrc.connect(cb); cb.connect(cg); cg.connect(master); csrc.start(t0);
+    nodes.push(csrc, lfo);
+    crowd = { master: master, base: 0.075, nodes: nodes };
+    crowdSwellT = 0; crowdClapT = 0;
   } catch (e) { crowd = null; }
 }
 function stopCrowd() {
@@ -4716,11 +4698,11 @@ function cheerSwell() {                                  // 一波「嘩——�
     crowd.master.gain.setValueAtTime(Math.max(0.0001, crowd.master.gain.value), t0);
     crowd.master.gain.linearRampToValueAtTime(crowd.base + 0.05 + Math.random() * 0.04, t0 + 0.35);
     crowd.master.gain.linearRampToValueAtTime(crowd.base, t0 + dur);
-    // 2) 獨立嘶喊層：噪音過三段帶通（每次母音位置略移，免重複感）
+    // 2) 獨立嘶喊層：噪音過三段帶通（頻率壓低、免刮耳）
     var ns = a.createBufferSource(); ns.buffer = noiseBuf(dur + 0.1);
     var shift = 0.85 + Math.random() * 0.4;
     var sum = a.createGain(), g = a.createGain();
-    [[700, 4, 0.55], [1800, 5, 0.42], [3000, 6, 0.18]].forEach(function (b) {
+    [[700, 3, 0.50], [1500, 4, 0.34], [2400, 5, 0.12]].forEach(function (b) {
       var f = a.createBiquadFilter(); f.type = "bandpass";
       f.frequency.value = b[0] * shift; f.Q.value = b[1];
       var bg = a.createGain(); bg.gain.value = b[2];
@@ -4732,16 +4714,22 @@ function cheerSwell() {                                  // 一波「嘩——�
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
     sum.connect(g); g.connect(a.destination);
     ns.start(t0); ns.stop(t0 + dur + 0.05);
-    // 3) 拍手：每下 45ms 短促噪音，密度隨機
-    var claps = 6 + Math.floor(Math.random() * 14);
-    for (var i = 0; i < claps; i++) {
-      var t = t0 + 0.05 + Math.random() * dur * 0.85;
+    // 3) 拍手：交給 clapBurst
+    clapBurst(6 + Math.floor(Math.random() * 14), t0, dur * 0.85);
+  } catch (e) { }
+}
+function clapBurst(n, t0, span) {                        // 一堆獨立拍手：每下 45ms 短噪音
+  if (!soundOn || !ensureCtx()) return;
+  try {
+    var a = actx, t1 = (t0 === undefined) ? a.currentTime : t0, sd = span || 1.1;
+    for (var i = 0; i < n; i++) {
+      var t = t1 + Math.random() * sd;
       var cs = a.createBufferSource(); cs.buffer = noiseBuf(0.05);
       var cf = a.createBiquadFilter(); cf.type = "bandpass";
-      cf.frequency.value = 1800 + Math.random() * 1600; cf.Q.value = 1.1;
+      cf.frequency.value = 1500 + Math.random() * 1300; cf.Q.value = 1.0;
       var cg = a.createGain();
       cg.gain.setValueAtTime(0.0001, t);
-      cg.gain.linearRampToValueAtTime(0.05 + Math.random() * 0.06, t + 0.004);
+      cg.gain.linearRampToValueAtTime(0.045 + Math.random() * 0.05, t + 0.004);
       cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.045);
       cs.connect(cf); cf.connect(cg); cg.connect(a.destination);
       cs.start(t); cs.stop(t + 0.06);
@@ -4755,22 +4743,30 @@ function heartBeat(vol) {
   if (!soundOn || !ensureCtx()) return;
   try {
     var a = actx, t0 = a.currentTime;
-    [[0, 132, 58, 1.0], [0.18, 118, 52, 0.62]].forEach(function (b) {
+    [[0, 110, 58, 1.0], [0.18, 100, 54, 0.55]].forEach(function (b) {
       var t = t0 + b[0];
-      // 低頻本體：音高由 132Hz 急降 58Hz，波形經軟削波加諧波
+      // 低頻本體：音高由 110Hz 急降 58Hz（純正弦，唔加削波，避免刮耳）
       var o = a.createOscillator(); o.type = "sine";
       o.frequency.setValueAtTime(b[1], t);
-      o.frequency.exponentialRampToValueAtTime(b[2], t + 0.10);
+      o.frequency.exponentialRampToValueAtTime(b[2], t + 0.11);
       var g = a.createGain();
       g.gain.setValueAtTime(0.0001, t);
       g.gain.linearRampToValueAtTime(vol * b[3], t + 0.012);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
-      var ws = clipNode();
-      o.connect(g); g.connect(ws); ws.connect(a.destination);
-      o.start(t); o.stop(t + 0.26);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+      o.connect(g); g.connect(a.destination);
+      o.start(t); o.stop(t + 0.28);
+      // 小喇叭輔助層：220/196→116Hz 三角波（全部 < 300Hz，唔會刮耳）
+      var o2 = a.createOscillator(); o2.type = "triangle";
+      o2.frequency.setValueAtTime(b[1] * 2, t);
+      o2.frequency.exponentialRampToValueAtTime(b[2] * 2, t + 0.11);
+      var g2 = a.createGain();
+      g2.gain.setValueAtTime(0.0001, t);
+      g2.gain.linearRampToValueAtTime(vol * b[3] * 0.40, t + 0.012);
+      g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+      o2.connect(g2); g2.connect(a.destination); o2.start(t); o2.stop(t + 0.22);
       // 瓣膜「扑」的肉感：低通噪音
       var ns = a.createBufferSource(); ns.buffer = noiseBuf(0.05);
-      var lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 260; lp.Q.value = 1;
+      var lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 180; lp.Q.value = 0.8;
       var ng = a.createGain();
       ng.gain.setValueAtTime(0.0001, t);
       ng.gain.linearRampToValueAtTime(vol * 0.8, t + 0.008);
@@ -6660,8 +6656,9 @@ function tick() {
   if (!canAim && !flight && MODE === "ready") MODE = "idle";
 
   updateTraj();
-  // 背景人群歡呼：每 4–9 秒一波，只在音效開啟時
-  if (crowd && tt > crowdSwellT) { cheerSwell(); crowdSwellT = tt + 4 + Math.random() * 5; }
+  // 背景人群歡呼：持續拍手（每 1.4–3.2 秒）+ 每 3–6.5 秒一波「嘩——」，只在音效開啟時
+  if (crowd && tt > crowdSwellT) { cheerSwell(); crowdSwellT = tt + 3 + Math.random() * 3.5; }
+  if (crowd && tt > crowdClapT) { clapBurst(3 + Math.floor(Math.random() * 5), undefined, 1.3); crowdClapT = tt + 1.4 + Math.random() * 1.8; }
   var wantPull;
   if (MODE === "draw") wantPull = 0.10 + 0.88 * pmVal;
   else if (MODE === "shoot") wantPull = 0;
