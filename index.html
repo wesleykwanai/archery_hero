@@ -4752,7 +4752,7 @@ function duckWind(depth, dur) {   // 心跳一拍，風聲自動讓位；心跳�
 }
 function heartBeat(vol) {
   if (!soundOn || !ensureCtx()) return;
-  duckWind(0.55, 0.30);
+  duckWind(0.55, 0.45);
   try {
     var a = actx, t0 = a.currentTime;
     [[0, 110, 58, 1.0], [0.18, 100, 54, 0.55]].forEach(function (b) {
