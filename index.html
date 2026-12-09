@@ -4548,7 +4548,41 @@ function readSheet() {
 /* ============================================================
    2. 音效（WebAudio，無外部檔案）
    ============================================================ */
-var soundOn = false, actx = null;   // 預設靜音：一班 30 部 iPad 同時開聲會失控
+var soundOn = true, actx = null, audioUnlocked = false;   // 預設開聲：第一次觸控才真正解鎖（iOS 政策）
+
+function ensureCtx() {
+  if (!soundOn) return null;
+  try {
+    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === "suspended") { var p = actx.resume(); if (p && p.catch) p.catch(function () {}); }
+    return actx;
+  } catch (e) { return null; }
+}
+function noiseBuf(sec) {
+  var a = ensureCtx(); if (!a) return null;
+  var len = Math.floor(a.sampleRate * sec);
+  var b = a.createBuffer(1, len, a.sampleRate), ch = b.getChannelData(0);
+  for (var i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+  return b;
+}
+// 軟削波：iPAD 小喇叭播不出 60Hz，加諧波才聽得到「咚」
+var clipCurve = null;
+function clipNode() {
+  if (!clipCurve) {
+    clipCurve = new Float32Array(1024);
+    for (var i = 0; i < 1024; i++) { var x = i / 512 - 1; clipCurve[i] = Math.tanh(x * 2.4) * 0.85; }
+  }
+  var ws = actx.createWaveShaper(); ws.curve = clipCurve; ws.oversample = "2x";
+  return ws;
+}
+function unlockAudio() {
+  audioUnlocked = true;
+  if (!soundOn) return;
+  if (ensureCtx() && !crowd) startCrowd();
+}
+document.addEventListener("pointerdown", unlockAudio, { once: true, capture: true });
+document.addEventListener("touchstart", unlockAudio, { once: true, capture: true });
+document.addEventListener("keydown", unlockAudio, { once: true, capture: true });
 function beep(freqs, dur, type) {
   if (!soundOn) return;
   try {
@@ -4594,6 +4628,7 @@ function startDraw() {
     o.connect(og); og.connect(actx.destination);
     src.start(t0); o.start(t0);
     drawSnd = { src: src, o: o, g: g, og: og };
+    breath(0.85, 1);                                        // 拉弓同時深吸一口氣
   } catch (e) { drawSnd = null; }
 }
 function stopDraw() {
@@ -4608,32 +4643,55 @@ function stopDraw() {
     n.src.stop(t0 + 0.10); n.o.stop(t0 + 0.10);
   } catch (e) { }
   drawSnd = null;
+  breath(0.55, 0);                                          // 放弦後吐氣
 }
 
 /* ---- 背景：球場人群底噪 + 不定時歡呼起伏（純合成，無外部音檔）---- */
 var crowd = null, crowdSwellT = 0;
 function startCrowd() {
   if (!soundOn || crowd) return;
+  if (!ensureCtx()) return;
   try {
-    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
-    if (actx.state === "suspended") actx.resume();
-    var len = Math.floor(actx.sampleRate * 2.6);
-    var buf = actx.createBuffer(1, len, actx.sampleRate);
-    var ch = buf.getChannelData(0), last = 0;
-    for (var i = 0; i < len; i++) {                    // 棕色噪：低頻為主，似遠處人聲嗡鳴
-      var w = Math.random() * 2 - 1;
-      last = last * 0.965 + w * 0.035;
-      ch[i] = last * 3.4 + w * 0.10;
+    var a = actx, t0 = a.currentTime;
+    var nodes = [];
+    var master = a.createGain();
+    master.gain.setValueAtTime(0.0001, t0);
+    master.gain.exponentialRampToValueAtTime(0.055, t0 + 1.6);   // 淡入
+    master.connect(a.destination);
+    // 母音共鳴腔（「啊」）：三段帶通疊出人聲的形狀，唔係單純噪音
+    var f1 = a.createBiquadFilter(); f1.type = "bandpass"; f1.frequency.value = 520; f1.Q.value = 5;
+    var f2 = a.createBiquadFilter(); f2.type = "bandpass"; f2.frequency.value = 1350; f2.Q.value = 7;
+    var f3 = a.createBiquadFilter(); f3.type = "bandpass"; f3.frequency.value = 2600; f3.Q.value = 9;
+    var fmix = a.createGain(); fmix.gain.value = 1; fmix.connect(master);
+    [[f1, 1.0], [f2, 0.55], [f3, 0.22]].forEach(function (p) {
+      var g = a.createGain(); g.gain.value = p[1];
+      p[0].connect(g); g.connect(fmix);
+    });
+    // 8 條「人聲」：各自音高、各自慢速起伏 → 似一堆人講嘢，唔似風
+    for (var i = 0; i < 8; i++) {
+      var o = a.createOscillator();
+      o.type = (i % 3 === 0) ? "square" : "sawtooth";
+      o.frequency.value = 140 + Math.random() * 150;
+      var vg = a.createGain(); vg.gain.value = 0.028 + Math.random() * 0.024;
+      var lfo = a.createOscillator(); lfo.frequency.value = 0.25 + Math.random() * 1.1;
+      var lg = a.createGain(); lg.gain.value = vg.gain.value * 0.7;
+      lfo.connect(lg); lg.connect(vg.gain);
+      o.connect(vg); vg.connect(f1); vg.connect(f2); vg.connect(f3);
+      o.start(t0); lfo.start(t0);
+      nodes.push(o, lfo);
     }
-    var src = actx.createBufferSource(); src.buffer = buf; src.loop = true;
-    var lp = actx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 820;
-    var hp = actx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 170;
-    var g = actx.createGain(); g.gain.value = 0.0001;
-    var t0 = actx.currentTime;
-    g.gain.exponentialRampToValueAtTime(0.075, t0 + 1.4);   // 淡入
-    src.connect(lp); lp.connect(hp); hp.connect(g); g.connect(actx.destination);
-    src.start(t0);
-    crowd = { src: src, g: g };
+    // 齒音（講話的沙沙聲）— 高頻，正是舊版「只似風」所欠的
+    var ns = a.createBufferSource(); ns.buffer = noiseBuf(2.2); ns.loop = true;
+    var nbp = a.createBiquadFilter(); nbp.type = "bandpass"; nbp.frequency.value = 3000; nbp.Q.value = 0.7;
+    var ng = a.createGain(); ng.gain.value = 0.022;
+    ns.connect(nbp); nbp.connect(ng); ng.connect(master); ns.start(t0);
+    // 場館低頻嗡鳴
+    var rs = a.createBufferSource(); rs.buffer = noiseBuf(2.6); rs.loop = true;
+    var rlp = a.createBiquadFilter(); rlp.type = "lowpass"; rlp.frequency.value = 200;
+    var rg = a.createGain(); rg.gain.value = 0.04;
+    rs.connect(rlp); rlp.connect(rg); rg.connect(master); rs.start(t0);
+    nodes.push(ns, rs);
+    crowd = { master: master, base: 0.055, f1: f1, f2: f2, f3: f3, nodes: nodes };
     crowdSwellT = 0;
   } catch (e) { crowd = null; }
 }
@@ -4641,49 +4699,112 @@ function stopCrowd() {
   if (!crowd || !actx) { crowd = null; return; }
   try {
     var t0 = actx.currentTime, n = crowd;
-    n.g.gain.cancelScheduledValues(t0);
-    n.g.gain.setValueAtTime(Math.max(0.0001, n.g.gain.value), t0);
-    n.g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.45);
-    n.src.stop(t0 + 0.55);
+    n.master.gain.cancelScheduledValues(t0);
+    n.master.gain.setValueAtTime(Math.max(0.0001, n.master.gain.value), t0);
+    n.master.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.45);
+    n.nodes.forEach(function (x) { try { x.stop(t0 + 0.55); } catch (e) {} });
   } catch (e) { }
   crowd = null;
 }
-function cheerSwell() {                                  // 一波人聲起伏
+function cheerSwell() {                                  // 一波「嘩——」：母音層抬高 + 獨立嘶喊層 + 拍手
   if (!soundOn || !crowd || !actx) return;
   try {
-    var dur = 1.7, len = Math.floor(actx.sampleRate * dur);
-    var buf = actx.createBuffer(1, len, actx.sampleRate);
-    var ch = buf.getChannelData(0);
-    for (var i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
-    var src = actx.createBufferSource(); src.buffer = buf;
-    var bp = actx.createBiquadFilter(); bp.type = "bandpass";
-    bp.frequency.value = 950 + Math.random() * 800; bp.Q.value = 1.2;
-    var g = actx.createGain(), t0 = actx.currentTime;
+    var a = actx, t0 = a.currentTime;
+    var dur = 1.6 + Math.random() * 1.2;
+    // 1) 全場母音層抬高
+    crowd.master.gain.cancelScheduledValues(t0);
+    crowd.master.gain.setValueAtTime(Math.max(0.0001, crowd.master.gain.value), t0);
+    crowd.master.gain.linearRampToValueAtTime(crowd.base + 0.05 + Math.random() * 0.04, t0 + 0.35);
+    crowd.master.gain.linearRampToValueAtTime(crowd.base, t0 + dur);
+    // 2) 獨立嘶喊層：噪音過三段帶通（每次母音位置略移，免重複感）
+    var ns = a.createBufferSource(); ns.buffer = noiseBuf(dur + 0.1);
+    var shift = 0.85 + Math.random() * 0.4;
+    var sum = a.createGain(), g = a.createGain();
+    [[700, 4, 0.55], [1800, 5, 0.42], [3000, 6, 0.18]].forEach(function (b) {
+      var f = a.createBiquadFilter(); f.type = "bandpass";
+      f.frequency.value = b[0] * shift; f.Q.value = b[1];
+      var bg = a.createGain(); bg.gain.value = b[2];
+      ns.connect(f); f.connect(bg); bg.connect(sum);
+    });
     g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(0.05, t0 + 0.38);
+    g.gain.linearRampToValueAtTime(0.085, t0 + 0.30);
+    g.gain.linearRampToValueAtTime(0.070, t0 + dur * 0.6);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    src.connect(bp); bp.connect(g); g.connect(actx.destination);
-    src.start(t0); src.stop(t0 + dur);
+    sum.connect(g); g.connect(a.destination);
+    ns.start(t0); ns.stop(t0 + dur + 0.05);
+    // 3) 拍手：每下 45ms 短促噪音，密度隨機
+    var claps = 6 + Math.floor(Math.random() * 14);
+    for (var i = 0; i < claps; i++) {
+      var t = t0 + 0.05 + Math.random() * dur * 0.85;
+      var cs = a.createBufferSource(); cs.buffer = noiseBuf(0.05);
+      var cf = a.createBiquadFilter(); cf.type = "bandpass";
+      cf.frequency.value = 1800 + Math.random() * 1600; cf.Q.value = 1.1;
+      var cg = a.createGain();
+      cg.gain.setValueAtTime(0.0001, t);
+      cg.gain.linearRampToValueAtTime(0.05 + Math.random() * 0.06, t + 0.004);
+      cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.045);
+      cs.connect(cf); cf.connect(cg); cg.connect(a.destination);
+      cs.start(t); cs.stop(t + 0.06);
+    }
   } catch (e) { }
 }
 
-/* ---- 拉弓心跳：兩下「咚·咚」，隨力度變急變響，但刻意壓低音量 ---- */
+/* ---- 拉弓心跳：低頻「扑·咚」，加諧波令小喇叭聽得到；呼吸聲另計 ---- */
 var hbNext = 0;
 function heartBeat(vol) {
-  if (!soundOn || !actx) return;
+  if (!soundOn || !ensureCtx()) return;
   try {
-    var t0 = actx.currentTime;
-    [[0, 66, 1.0], [0.17, 52, 0.7]].forEach(function (b) {
-      var o = actx.createOscillator(), g = actx.createGain();
-      o.type = "sine";
-      o.frequency.setValueAtTime(b[1], t0 + b[0]);
-      o.frequency.exponentialRampToValueAtTime(b[1] * 0.7, t0 + b[0] + 0.17);
-      g.gain.setValueAtTime(0.0001, t0 + b[0]);
-      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol * b[2]), t0 + b[0] + 0.025);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + b[0] + 0.24);
-      o.connect(g); g.connect(actx.destination);
-      o.start(t0 + b[0]); o.stop(t0 + b[0] + 0.28);
+    var a = actx, t0 = a.currentTime;
+    [[0, 132, 58, 1.0], [0.18, 118, 52, 0.62]].forEach(function (b) {
+      var t = t0 + b[0];
+      // 低頻本體：音高由 132Hz 急降 58Hz，波形經軟削波加諧波
+      var o = a.createOscillator(); o.type = "sine";
+      o.frequency.setValueAtTime(b[1], t);
+      o.frequency.exponentialRampToValueAtTime(b[2], t + 0.10);
+      var g = a.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(vol * b[3], t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+      var ws = clipNode();
+      o.connect(g); g.connect(ws); ws.connect(a.destination);
+      o.start(t); o.stop(t + 0.26);
+      // 瓣膜「扑」的肉感：低通噪音
+      var ns = a.createBufferSource(); ns.buffer = noiseBuf(0.05);
+      var lp = a.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 260; lp.Q.value = 1;
+      var ng = a.createGain();
+      ng.gain.setValueAtTime(0.0001, t);
+      ng.gain.linearRampToValueAtTime(vol * 0.8, t + 0.008);
+      ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+      ns.connect(lp); lp.connect(ng); ng.connect(a.destination);
+      ns.start(t); ns.stop(t + 0.14);
     });
+  } catch (e) { }
+}
+
+/* ---- 深呼吸：吸氣＝噪音帶通由低掃高；呼氣＝掃低 ---- */
+function breath(dur, inhale) {
+  if (!soundOn || !ensureCtx()) return;
+  try {
+    var a = actx, t0 = a.currentTime;
+    var ns = a.createBufferSource(); ns.buffer = noiseBuf(dur + 0.1);
+    var bp = a.createBiquadFilter(); bp.type = "bandpass"; bp.Q.value = 2.2;
+    var g = a.createGain();
+    bp.frequency.setValueAtTime(inhale ? 330 : 780, t0);
+    bp.frequency.linearRampToValueAtTime(inhale ? 900 : 300, t0 + dur * 0.8);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.linearRampToValueAtTime(0.085, t0 + dur * 0.35);
+    g.gain.linearRampToValueAtTime(0.047, t0 + dur * 0.75);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    ns.connect(bp); bp.connect(g); g.connect(a.destination);
+    ns.start(t0); ns.stop(t0 + dur + 0.05);
+    // 胸腔共鳴：一陣低沉「嗯」
+    var o = a.createOscillator(), og = a.createGain();
+    o.type = "sine"; o.frequency.value = inhale ? 150 : 118;
+    og.gain.setValueAtTime(0.0001, t0);
+    og.gain.linearRampToValueAtTime(0.018, t0 + dur * 0.3);
+    og.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(og); og.connect(a.destination);
+    o.start(t0); o.stop(t0 + dur + 0.05);
   } catch (e) { }
 }
 
@@ -6524,7 +6645,7 @@ function tick() {
     if (MODE !== "draw") MODE = "draw";
     // 心跳：力度越大越急越響（音量上限 0.08，不會蓋過拉弓聲）
     if (pmVal > 0.06 && tt > hbNext) {
-      heartBeat(0.05 + 0.03 * pmVal);
+      heartBeat(0.10 + 0.07 * pmVal);
       hbNext = tt + (1.15 - 0.55 * pmVal);
     }
   } else if (pmFill && MODE !== "draw") {
