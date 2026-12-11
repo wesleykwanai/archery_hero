@@ -8,7 +8,8 @@
   :root{ --gold:#d9b45b; --ink:#2b1d10; }
   *{box-sizing:border-box}
   [hidden]{display:none!important}
-  html,body{margin:0;height:100%;height:100dvh;overflow:hidden;background:#bfe3ff;
+  html,body{margin:0;height:100%;height:100dvh;overflow:hidden;
+    background:linear-gradient(#4d8fcf 0%,#8dc0e4 42%,#c3ddec 72%,#e6eef2 100%) fixed;
     font-family:"PingFang HK","Microsoft JhengHei","Noto Sans TC",system-ui,sans-serif;
     -webkit-user-select:none;user-select:none}
   canvas{touch-action:none;-webkit-touch-callout:none}
@@ -5682,7 +5683,11 @@ function fitCamera() {
   var vv = window.visualViewport;
   var vw = Math.round(Math.max((vv && vv.width) || 0, window.innerWidth, document.documentElement.clientWidth || 0));
   var vh = Math.round(Math.max((vv && vv.height) || 0, window.innerHeight, document.documentElement.clientHeight || 0));
-  var a = vw / vh;
+  // 每邊多畫 3px（超畫）：iOS Safari 上 100vw／innerWidth 有時比實際螢幕窄幾 px，
+  // 會露出一條底色；超畫幾 px 就算量錯都蓋得住（底色已改成同天空漸變，看不到接縫）
+  var OV = 3;
+  var cw = vw + OV * 2, ch = vh + OV * 2;
+  var a = cw / ch;
   camera.aspect = a;
   var fv = 2 * Math.atan(Math.tan(HFOV / 2) / a) * 180 / Math.PI;
   FOV_BASE = Math.max(34, Math.min(58, fv));
@@ -5690,11 +5695,13 @@ function fitCamera() {
   FOV_WIDE = Math.max(FOV_BASE, Math.min(104, fw));
   camera.fov = FOV_BASE;
   camera.updateProjectionMatrix();
-  renderer.setSize(vw, vh, false);
+  renderer.setSize(cw, ch, false);
   _cvW = vw; _cvH = vh;
   var cv = renderer.domElement;
-  cv.style.setProperty("width", vw + "px", "important");
-  cv.style.setProperty("height", vh + "px", "important");
+  cv.style.setProperty("width", cw + "px", "important");
+  cv.style.setProperty("height", ch + "px", "important");
+  cv.style.setProperty("left", -OV + "px", "important");
+  cv.style.setProperty("top", -OV + "px", "important");
 }
 var _cvW = 0, _cvH = 0;
 // 監看：工具列動畫／旋轉／分屏都會改可視高度，差 2px 以上就重新貼合
